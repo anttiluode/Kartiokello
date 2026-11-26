@@ -1,0 +1,13 @@
+{
+ "clock_spread_same_speed": 5.347575140949651e-06,
+ "per_bit_accuracy": {
+  "clock_speed": 0.9525,
+  "clock_turn": 0.5233333333333333,
+  "shape_speed": 1.0,
+  "shape_turn": 0.8466666666666667
+ },
+ "clock_noise": 0.0005,
+ "write_jitter": 0.1,
+ "delay_per_speed_bit": 0.007789231400046204,
+ "turning_lane_max_clock_change": 7.644873016854348e-06
+}

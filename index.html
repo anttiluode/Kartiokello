@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kartiokello</title>
+<style>
+  :root {
+    --bg: #0f1216; --panel: #161b22; --ink: #e6e8eb; --dim: #8b949e;
+    --line: #2a313c; --blue: #58a6ff; --red: #ff7b72; --gold: #e3b341; --green: #7ee787;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 18px 20px 6px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: .3px; }
+  header p { margin: 4px 0 0; color: var(--dim); max-width: 900px; }
+  main { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; padding: 14px 20px 24px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; padding: 12px 16px; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+  canvas { width: 100%; display: block; background: #0b0e12; border-radius: 8px; }
+  .ctl { display: grid; grid-template-columns: 150px minmax(0,1fr) 56px; gap: 6px 10px; align-items: center; margin-top: 10px; }
+  .ctl label { color: var(--dim); }
+  .ctl output { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--blue); }
+  .read { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 8px; margin-top: 10px; }
+  .read div { background: #0b0e12; border-radius: 8px; padding: 8px 10px; }
+  .read b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .read span { color: var(--dim); font-size: 12px; }
+  .ok { color: var(--green); } .bad { color: var(--red); }
+  .note { color: var(--dim); font-size: 12.5px; margin-top: 8px; }
+  code { color: var(--gold); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Kartiokello — the cone clock</h1>
+  <p>Each line is a channel from the cap to the corner. Ellipses along it are the texture it carries
+  (a path in the hyperbolic plane). Texture slows arrival: <code>u* = ρ ∫ e^Ξ dv</code>,
+  <code>Ξ = ¼∫ s|ż|²</code>. Only how <i>fast</i> the ellipse changes costs time; which way it <i>turns</i> is free.</p>
+</header>
+<main>
+  <section>
+    <h2>The cone</h2>
+    <canvas id="cone" width="900" height="560"></canvas>
+    <div class="read">
+      <div><b id="ubar">–</b><span>mean clock ū*</span></div>
+      <div><b id="slack">–</b><span>deadline ℓ − ū*</span></div>
+      <div><b id="state">–</b><span>inside the diamond?</span></div>
+    </div>
+    <div class="ctl">
+      <label for="amp">texture speed</label><input id="amp" type="range" min="0" max="5" step="0.01" value="2.6"><output id="ampo"></output>
+      <label for="bumps">bumps per channel</label><input id="bumps" type="range" min="1" max="8" step="1" value="3"><output id="bumpso"></output>
+      <label for="lobe">angular lobe</label><input id="lobe" type="range" min="0" max="1" step="0.01" value="0.5"><output id="lobeo"></output>
+      <label for="turn">turning κ (free lane)</label><input id="turn" type="range" min="-8" max="8" step="0.1" value="0"><output id="turno"></output>
+      <label for="rho">corner size ρ</label><input id="rho" type="range" min="0.2" max="1.0" step="0.01" value="0.6"><output id="rhoo"></output>
+      <label for="ell">deadline ℓ</label><input id="ell" type="range" min="0.2" max="1.5" step="0.01" value="0.75"><output id="ello"></output>
+    </div>
+    <p class="note">Move the turning slider: the ellipses change, ū* does not (it moves only at ~1e-4, the step error of the integrator). Make the corner bigger at a fixed
+    deadline and less slack is left for texture — the capacity count in <code>experiments/exp2</code> peaks when
+    the corner's own clock is half the deadline.</p>
+  </section>
+  <section>
+    <h2>Gear junction</h2>
+    <canvas id="gear" width="600" height="300"></canvas>
+    <div class="ctl">
+      <label for="eta">log gear ratio η</label><input id="eta" type="range" min="-3" max="3" step="0.01" value="0.8"><output id="etao"></output>
+    </div>
+    <canvas id="curve" width="600" height="240" style="margin-top:10px"></canvas>
+    <p class="note">Two rings meet at a corner. The right one runs e^η faster. For a scale-free signal
+    (correlation −1/Δu², the shear of a freely falling observer) the cross-correlation across the junction falls by exactly
+    <code>sech²(η/2) = 4e^η/(1+e^η)²</code>, at every distance. A signal with its own scale gives a distance-dependent curve
+    instead. In the paper the corner area generates this relative speed: capacity and gear ratio are one canonical pair.</p>
+  </section>
+</main>
+<script>
+const EPS = 0.1, NV = 800, NY = 24;
+const $ = id => document.getElementById(id);
+const V = Array.from({length: NV}, (_, i) => EPS + (1 - EPS) * i / (NV - 1));
+const dv = V[1] - V[0];
+
+function pathFrom(sigma, kappa) {
+  // curve in H^2 with metric dz1^2 + e^{2 z1} dz2^2, given speed and geodesic curvature
+  const z1 = new Float64Array(NV), z2 = new Float64Array(NV);
+  let t1 = 1, t2 = 0;
+  for (let i = 0; i < NV - 1; i++) {
+    const x = z1[i], ex = Math.exp(x);
+    const n1 = -ex * t2, n2 = t1 / ex, s = sigma[i], k = kappa[i];
+    const d1 = ex * ex * t2 * t2 * s + s * k * n1;
+    const d2 = -2 * t1 * t2 * s + s * k * n2;
+    z1[i + 1] = z1[i] + s * t1 * dv;
+    z2[i + 1] = z2[i] + s * t2 * dv;
+    t1 += d1 * dv; t2 += d2 * dv;
+    const ex2 = Math.exp(z1[i + 1]);
+    const nn = Math.sqrt(t1 * t1 + ex2 * ex2 * t2 * t2);
+    t1 /= nn; t2 /= nn;
+  }
+  return [z1, z2];
+}
+
+function clock(z1, z2, rho) {
+  // Xi(v) = 1/4 int s |z'|_H^2 ; u* = rho int e^Xi dv
+  let Xi = 0, u = 0, prevE = 1;
+  const xi = new Float64Array(NV);
+  for (let i = 1; i < NV; i++) {
+    const a = (z1[i] - z1[i - 1]) / dv, b = (z2[i] - z2[i - 1]) / dv;
+    const zm = 0.5 * (z1[i] + z1[i - 1]), vm = 0.5 * (V[i] + V[i - 1]);
+    Xi += 0.25 * vm * (a * a + Math.exp(2 * zm) * b * b) * dv;
+    xi[i] = Xi;
+    const e = Math.exp(Xi);
+    u += 0.5 * (e + prevE) * dv; prevE = e;
+  }
+  return {u: rho * u, xi};
+}
+
+function ellipse(ctx, x, y, z1, z2, r, ang) {
+  // qbar = [[e^z1, e^z1 z2],[e^z1 z2, e^-z1 + e^z1 z2^2]] -> axes from eigen-decomposition
+  const e = Math.exp(z1), a = e, b = e * z2, c = 1 / e + e * z2 * z2;
+  const tr = a + c, det = 1, disc = Math.sqrt(Math.max(tr * tr / 4 - det, 0));
+  const l1 = tr / 2 + disc, l2 = tr / 2 - disc;
+  const th = 0.5 * Math.atan2(2 * b, a - c);
+  ctx.beginPath();
+  ctx.ellipse(x, y, r * Math.sqrt(l1), r * Math.sqrt(Math.max(l2, 1e-6)), th + ang, 0, 2 * Math.PI);
+  ctx.stroke();
+}
+
+function drawCone() {
+  const amp = +$("amp").value, nb = +$("bumps").value, lobe = +$("lobe").value;
+  const turn = +$("turn").value, rho = +$("rho").value, ell = +$("ell").value;
+  $("ampo").value = amp.toFixed(2); $("bumpso").value = nb; $("lobeo").value = lobe.toFixed(2);
+  $("turno").value = turn.toFixed(1); $("rhoo").value = rho.toFixed(2); $("ello").value = ell.toFixed(2);
+
+  const cv = $("cone"), ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const cx = W / 2, yCap = H - 60, yS = 70, Rcap = 40, RS = 330 * rho + 60;
+
+  let usum = 0, wsum = 0;
+  const res = [];
+  for (let j = 0; j < NY; j++) {
+    const phi = 2 * Math.PI * j / NY;
+    // angular lobe: texture concentrated around phi = 0 as lobe -> 1
+    const f = (1 - lobe) + lobe * Math.pow(0.5 + 0.5 * Math.cos(phi), 3) * 2;
+    const sigma = V.map(v => 0.05 + amp * f * Math.pow(Math.sin(nb * Math.PI * (v - EPS) / (1 - EPS)), 2));
+    const kappa = V.map(v => turn * Math.sin(7 * v + j));
+    const [z1, z2] = pathFrom(sigma, kappa);
+    const c = clock(z1, z2, rho);
+    res.push({phi, z1, z2, u: c.u});
+    usum += rho * c.u; wsum += rho;  // ubar weights by rho_S (3.28); uniform rho here
+  }
+  const ubar = usum / wsum;
+  const vac = (1 - EPS) * rho;
+
+  // back half first, front half last
+  const order = res.map((r, j) => j).sort((a, b) => Math.sin(res[a].phi) - Math.sin(res[b].phi));
+  for (const j of order) {
+    const r = res[j], cs = Math.cos(r.phi), sn = Math.sin(r.phi);
+    const x0 = cx + Rcap * cs, y0 = yCap + 10 * sn, x1 = cx + RS * cs, y1 = yS + 34 * sn * rho;
+    const over = r.u > ell;
+    const delay = (r.u - vac) / Math.max(vac, 1e-3);
+    const front = sn > 0;
+    ctx.strokeStyle = over ? `rgba(255,123,114,${front ? .9 : .35})` : `rgba(88,166,255,${front ? .85 : .3})`;
+    ctx.lineWidth = 1 + Math.min(4, 25 * delay);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = front ? "rgba(227,179,65,1)" : "rgba(227,179,65,.3)";
+    for (let k = 1; k <= 7; k++) {
+      const i = Math.floor(k * (NV - 1) / 8), v = V[i], s = (v - EPS) / (1 - EPS);
+      ellipse(ctx, x0 + (x1 - x0) * s, y0 + (y1 - y0) * s, r.z1[i], r.z2[i], 3.5 + 8 * v, r.phi);
+    }
+  }
+  ctx.strokeStyle = "#8b949e"; ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.ellipse(cx, yCap, Rcap, 10, 0, 0, 2 * Math.PI); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(cx, yS, RS, 34 * rho, 0, 0, 2 * Math.PI); ctx.stroke();
+  ctx.fillStyle = "#8b949e"; ctx.font = "13px system-ui";
+  ctx.fillText("cap Σ₀ (v = ε)", cx + Rcap + 10, yCap + 4);
+  ctx.fillText("corner S (v = 1)", cx + RS - 100, yS - 40 * rho - 4);
+
+  // clock bar
+  const bx = 20, bw = W - 40, by = H - 22, sc = bw / 1.6;
+  ctx.fillStyle = "#2a313c"; ctx.fillRect(bx, by, bw, 8);
+  ctx.fillStyle = "#58a6ff"; ctx.fillRect(bx, by, Math.min(bw, vac * sc), 8);
+  ctx.fillStyle = "#e3b341"; ctx.fillRect(bx + vac * sc, by, Math.max(0, Math.min(bw, (ubar - vac) * sc)), 8);
+  ctx.fillStyle = "#ff7b72"; ctx.fillRect(bx + ell * sc - 1, by - 6, 2, 20);
+  ctx.fillStyle = "#8b949e"; ctx.fillText("corner's own clock │ texture delay │ deadline", bx, by - 8);
+
+  $("ubar").textContent = ubar.toFixed(5);
+  const sl = ell - ubar;
+  $("slack").textContent = sl.toFixed(4);
+  $("state").textContent = sl >= 0 ? "yes" : "no — over";
+  $("state").className = sl >= 0 ? "ok" : "bad";
+}
+
+let phase = 0;
+function drawGear() {
+  const eta = +$("eta").value; $("etao").value = eta.toFixed(2);
+  const cv = $("gear"), ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const r = 95, cy = H / 2, xl = W / 2 - r, xr = W / 2 + r;
+  const ring = (x, ang, col, label) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(x, cy, r, 0, 2 * Math.PI); ctx.stroke();
+    for (let k = 0; k < 12; k++) {
+      const a = ang + k * Math.PI / 6;
+      ctx.beginPath(); ctx.moveTo(x + (r - 10) * Math.cos(a), cy + (r - 10) * Math.sin(a));
+      ctx.lineTo(x + (r + 4) * Math.cos(a), cy + (r + 4) * Math.sin(a)); ctx.stroke();
+    }
+    ctx.fillStyle = "#8b949e"; ctx.font = "13px system-ui"; ctx.fillText(label, x - 30, cy + r + 24);
+  };
+  ring(xl, phase, "#58a6ff", "speed 1");
+  ring(xr, -phase * Math.exp(eta), "#e3b341", `speed e^η = ${Math.exp(eta).toFixed(2)}`);
+  ctx.fillStyle = "#ff7b72";
+  ctx.beginPath(); ctx.arc(W / 2, cy, 6, 0, 2 * Math.PI); ctx.fill();
+  ctx.fillStyle = "#e6e8eb"; ctx.fillText("S", W / 2 + 9, cy - 8);
+
+  const cc = $("curve"), c2 = cc.getContext("2d"), w = cc.width, h = cc.height;
+  c2.clearRect(0, 0, w, h);
+  const X = e => 30 + (e + 3) / 6 * (w - 50), Y = y => h - 25 - y * (h - 45);
+  c2.strokeStyle = "#2a313c"; c2.lineWidth = 1;
+  c2.beginPath(); c2.moveTo(30, Y(0)); c2.lineTo(w - 20, Y(0)); c2.moveTo(X(0), Y(0)); c2.lineTo(X(0), Y(1.05)); c2.stroke();
+  c2.strokeStyle = "#58a6ff"; c2.lineWidth = 2; c2.beginPath();
+  for (let i = 0; i <= 200; i++) {
+    const e = -3 + 6 * i / 200, y = 4 * Math.exp(e) / (1 + Math.exp(e)) ** 2;
+    i ? c2.lineTo(X(e), Y(y)) : c2.moveTo(X(e), Y(y));
+  }
+  c2.stroke();
+  const yv = 4 * Math.exp(eta) / (1 + Math.exp(eta)) ** 2;
+  c2.fillStyle = "#e3b341"; c2.beginPath(); c2.arc(X(eta), Y(yv), 6, 0, 2 * Math.PI); c2.fill();
+  c2.fillStyle = "#e6e8eb"; c2.font = "13px system-ui";
+  c2.fillText(`sech²(η/2) = ${yv.toFixed(3)}`, X(eta) + 10, Y(yv) - 8);
+  c2.fillStyle = "#8b949e"; c2.fillText("η", w - 30, Y(0) + 16); c2.fillText("cross-correlation ratio", 36, 16);
+}
+
+function loop() { phase += 0.01; drawGear(); requestAnimationFrame(loop); }
+for (const id of ["amp", "bumps", "lobe", "turn", "rho", "ell"]) $(id).addEventListener("input", drawCone);
+$("eta").addEventListener("input", drawGear);
+drawCone(); loop();
+</script>
+</body>
+</html>
