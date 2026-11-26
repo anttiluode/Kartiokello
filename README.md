@@ -4,12 +4,12 @@
 gravity from the null cone", arXiv:2611.34924 (Nov 25 2026), read sideways: not as quantum
 gravity, but as a recipe for a memory whose capacity comes from a deadline.*
 
-Live page: `index.html` (turn on GitHub Pages for the repo root). Everything else is
+Live pages: `index.html` (the cone) and `rings.html` (the ring yard), via GitHub Pages. Everything else is
 numpy/scipy/matplotlib, small enough for a laptop.
 
 ```
 pip install -r requirements.txt
-python run_all.py            # ~2 minutes; figures + JSON land in results/
+python run_all.py            # ~4 minutes; figures + JSON land in results/
 ```
 
 ---
@@ -96,6 +96,67 @@ junction — and asks what they do as a machine.
 
 ---
 
+## Part 2 — rings: gears made of memory
+
+Live page: **`rings.html`**. Code: `kartiokello/rings.py`, `experiments/exp6_heads.py`,
+`experiments/exp7_gears.py`.
+
+A **ring** is a cone channel glued to its own time reflection at the corner (the paper's
+C†C gluing, fig. 26): a pulse goes cap → corner → cap, so one lap takes
+`T = 2ρ∫e^Ξ dv`. Nobody sets a ring's speed. **It turns at the rate its content gives it.**
+
+A path in H² is fixed, up to an SL(2) pose, by two functions: speed σ(v) and geodesic
+curvature κ(v). Rings are written directly in those two lanes (`rings.path_from` integrates
+the curve; `θ' = σ(κ − sin θ)` in the orthonormal frame).
+
+### Three readers (exp6)
+
+Every written ring gets a **random SL(2) pose**, i.e. an unknown orientation of the whole
+ellipse field. Words are 6 speed bits + 6 turning bits, writes jittered ±10%, readings noisy.
+
+| reader | how it reads | speed lane | turning lane |
+|---|---|---|---|
+| timing head | 12 segment times → bank | **0.99** | — (blind by construction) |
+| **sweep head** | walks the ring, computes σ(v), κ(v) from neighbouring ellipses only; bits read straight off, no bank, no frame | **1.00** | **0.94** (0.97 at the lab pose) |
+| frame reader | raw ellipses vs a lab-frame bank | 0.86* | **0.50** = coin flip (0.94 at the lab pose) |
+
+Per-bit accuracy under random poses. *The frame reader's speed number is helped by searching
+near the timing head's guess, so it leaks timing information. Its turning number is the clean
+one.
+
+The sweep head reads **local differential invariants**, so it never needs to know the pose.
+Anything comparing raw shapes does. That is the reading rule for a head on these rings.
+
+### Self-generated gears (exp7)
+
+| # | claim | result |
+|---|---|---|
+| A | Two rings play the same scale-free field, each at its own rate (segment times a, b). The cross-correlation passed at the junction, relative to equal rates, is `4ab/(a+b)² = sech²(½ log a/b)` | smeared exact correlator within **0.0064** over a/b ∈ [1/8, 8] |
+| B | Which bit weighs most? Ξ is cumulative (an early bump rescales every later segment) but its integrand carries a factor s (early bumps are light). The net weight peaks **mid-ring**, not first | mesh after flipping bit 0…7: 0.92, 0.69, 0.67, 0.61, **0.46**, 0.71, 0.59, 0.88 |
+| C | Content-addressed recall: 24 stored rings, query = a stored word re-written with ±10% jitter; recall = the stored ring that meshes best (product over 9 segment junctions) | **0.96** (Hamming oracle on true bits 1.00; lap time alone 0.32) |
+| D | **Recall as synchrony.** The query is a phase oscillator coupled to every stored ring with `c·mesh¹⁰`. Readout: which stored ring it ends up in phase with | correct in **35/40** runs, mean alignment margin 0.42 |
+
+So: each ring's content sets its gear, the junction passes only what meshes, and a query falls
+into step with the ring that stores the same thing. In C, one junction per segment beats a
+single lap-time junction by 0.96 to 0.32, because the per-segment profile carries the word
+while the lap time is one number.
+
+### Open, part 2
+
+- **Wrong bits break recall.** With one corrupted bit, mesh recall drops to **0.15** (oracle
+  0.61) and synchrony to 4/40. Mesh is **not Hamming distance**: it weighs bits unequally (B),
+  so one wrong heavy bit looks far away. This is not yet an error-correcting associative memory.
+- **The sharpening is a choice.** One pass through a junction is too gentle (wrong rings still
+  mesh 0.8–0.95). D uses ten passes in series (mesh¹⁰). Physically that is ten junction
+  crossings of the same signal; the number was picked, not derived.
+- **The corner leak is still open.** The rings reuse the cone clock; nothing here adds the
+  intersecting cone's ϖ term.
+- **Exponential regime.** Rings in exp7 use strong texture (gain 8, Ξ up to ~4, laps from 3 to
+  ~50) so that bits move segment times measurably. In the weak regime, mesh differences are
+  ~1e-3 and nothing separates.
+
+---
+
 ## Files
 
 ```
@@ -105,7 +166,11 @@ experiments/exp2_capacity.py 2      exact state counts under a deadline; best co
 experiments/exp3_gear.py     3      sech²(η/2) junction probe; state-level bound
 experiments/exp4_tools.py    4      fill-ratio exponent; Li₂ sum-before-expand
 experiments/exp5_lanes.py    5      speed lane vs turning lane; two readers
+kartiokello/rings.py         clock-law rings, H² curve from (σ, κ), sweep head, mesh kernel
+experiments/exp6_heads.py    6      timing head vs sweep head vs frame reader, random SL(2) poses
+experiments/exp7_gears.py    7      junction kernel, bit weights, recall by mesh, recall as synchrony
 index.html                   live cone + gear junction
+rings.html                   live ring yard: query ring falls into step with its match
 results/                     figures and JSON
 ```
 
@@ -113,10 +178,10 @@ On Windows: `python run_all.py`, or one at a time, e.g. `python experiments\exp5
 
 ## Where it could go
 
-- A **ring version** of the two lanes: delay-line rings whose loop time follows `ρ∫e^Ξ`, so
-  writing slows the ring. The turning lane then rides along for free, readable only by a
-  "polarizer" head (Sweep / CombinatoryPlay style).
-- **Self-generated gears:** make each ring's speed the exponential of its stored capacity and
-  check whether the sech² response appears exactly when the capacity is spread.
-- **Close the corner leak** with a second, intersecting cone (the ϖ term), and see whether
+- **Equal-weight bits.** Place bumps so each bit's mesh cost is the same (compensate the s
+  weight against the cumulative rescaling); then mesh approaches a Hamming-like distance and
+  one wrong bit should stop breaking recall.
+- **Rings that learn their gears.** Let a stored ring's texture drift toward the queries it
+  locks with: the yard then writes itself by synchrony.
+- **Close the corner leak** with a second, intersecting cone (the ϖ term) and check whether
   the mode count saturates.

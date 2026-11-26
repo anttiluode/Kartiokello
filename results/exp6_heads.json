@@ -1,0 +1,24 @@
+{
+ "rows": [
+  {
+   "timing_speed": 0.975,
+   "head_speed": 1.0,
+   "head_turn": 0.9736111111111112,
+   "frame_speed": 0.9777777777777779,
+   "frame_turn": 0.938888888888889,
+   "posed": false
+  },
+  {
+   "timing_speed": 0.9888888888888889,
+   "head_speed": 1.0,
+   "head_turn": 0.9375,
+   "frame_speed": 0.8611111111111112,
+   "frame_turn": 0.5013888888888889,
+   "posed": true
+  }
+ ],
+ "time_noise": 0.0005,
+ "shape_noise": 0.0005,
+ "write_jitter": 0.1,
+ "smooth": 40
+}

@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kartiokello Rings</title>
+<style>
+  :root { --bg:#0f1216; --panel:#161b22; --ink:#e6e8eb; --dim:#8b949e; --line:#2a313c;
+          --blue:#58a6ff; --gold:#e3b341; --red:#ff7b72; --green:#7ee787; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink);
+         font:14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding:18px 20px 4px; }
+  h1 { margin:0; font-size:22px; }
+  header p { margin:4px 0 0; color:var(--dim); max-width:980px; }
+  main { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:14px; padding:14px 20px 24px; }
+  @media (max-width:900px) { main { grid-template-columns:1fr; padding:12px 16px; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  h2 { margin:0 0 8px; font-size:15px; }
+  canvas { width:100%; display:block; background:#0b0e12; border-radius:8px; }
+  .bits { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0; }
+  .bits button { width:38px; height:34px; border-radius:6px; border:1px solid var(--line);
+                 background:#0b0e12; color:var(--dim); font:600 14px ui-monospace, monospace; cursor:pointer; }
+  .bits button.on { background:var(--gold); color:#111; border-color:var(--gold); }
+  .ctl { display:grid; grid-template-columns:130px minmax(0,1fr) 52px; gap:6px 10px; align-items:center; margin-top:8px; }
+  .ctl label { color:var(--dim); }
+  .ctl output { text-align:right; font-variant-numeric:tabular-nums; }
+  input[type=range] { width:100%; accent-color:var(--blue); }
+  table { width:100%; border-collapse:collapse; margin-top:8px; font-variant-numeric:tabular-nums; }
+  td, th { padding:3px 6px; border-bottom:1px solid var(--line); text-align:right; }
+  th { color:var(--dim); font-weight:500; }
+  td:first-child, th:first-child { text-align:left; }
+  tr.best td { color:var(--green); }
+  .note { color:var(--dim); font-size:12.5px; margin-top:8px; }
+  code { color:var(--gold); }
+  .row { display:flex; gap:8px; margin-top:6px; }
+  .row button { background:#0b0e12; color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:6px 10px; cursor:pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Kartiokello rings — gears made of memory</h1>
+  <p>Each ring stores an 8-bit word as texture. Its lap time is not set by anyone: it follows the clock law
+  <code>T = 2ρ∫e^Ξ dv</code>, <code>Ξ = ¼∫ s σ² ds</code>. So every ring turns at the speed its content gives it.
+  Where the query ring meets a stored ring, a scale-free signal passes with strength
+  <code>∏ 4ab/(a+b)²</code> over the segment times — how well the two gears mesh. The query is phase-coupled to all
+  of them by <code>mesh¹⁰</code> and falls into step with the one whose content matches.</p>
+</header>
+<main>
+  <section>
+    <h2>The yard</h2>
+    <canvas id="yard" width="960" height="620"></canvas>
+  </section>
+  <section>
+    <h2>Query ring</h2>
+    <div class="bits" id="qbits"></div>
+    <div class="row">
+      <button id="rand">random word</button>
+      <button id="copy">copy a stored ring</button>
+      <button id="flip">flip one bit</button>
+    </div>
+    <div class="ctl">
+      <label for="jit">write jitter</label><input id="jit" type="range" min="0" max="0.3" step="0.01" value="0.1"><output id="jito"></output>
+      <label for="cpl">coupling c</label><input id="cpl" type="range" min="0" max="3" step="0.05" value="1"><output id="cplo"></output>
+    </div>
+    <table id="tab"><thead><tr><th>stored</th><th>word</th><th>lap</th><th>mesh</th><th>in step</th></tr></thead><tbody></tbody></table>
+    <p class="note">Speed bits cost time; the turning lane (not drawn) rides along free and is invisible here — the
+    sweep head in <code>experiments/exp6</code> reads it. Middle bits weigh most: Ξ is cumulative, but its integrand is
+    weighted by s, so the first bits are light (exp7 B). With a wrong bit the yard usually finds no match: mesh is
+    not Hamming distance (exp7 C).</p>
+  </section>
+</main>
+<script>
+const NB = 8, GAIN = 8, BASE = 0.3, EPS = 0.1, NV = 700, W = 0.05, NPASS = 10;
+const V = Array.from({length:NV}, (_, i) => EPS + (1 - EPS) * i / (NV - 1));
+const CENT = Array.from({length:NB}, (_, k) => 0.2 + 0.7 * k / (NB - 1));
+const TAPS = [0.15, ...CENT.slice(1).map((c, k) => (c + CENT[k]) / 2), 1.0];
+const $ = id => document.getElementById(id);
+
+function rngf(seed) { let s = seed >>> 0; return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; }
+const R = rngf(7);
+
+function ringFrom(word, jitter, rnd) {
+  const amp = word.map(b => b * (1 + (rnd ? (2 * rnd() - 1) * jitter : 0)));
+  let xi = 0, u = 0, prevE = 1, prevS = null;
+  const uu = new Float64Array(NV);
+  for (let i = 0; i < NV; i++) {
+    let sig = BASE;
+    for (let k = 0; k < NB; k++) sig += GAIN * amp[k] * Math.exp(-(((V[i] - CENT[k]) / W) ** 2));
+    if (i > 0) {
+      const dv = V[i] - V[i - 1], vm = 0.5 * (V[i] + V[i - 1]), sm = 0.5 * (sig + prevS);
+      xi += 0.25 * vm * sm * sm * dv;
+      const e = Math.exp(xi);
+      u += 0.5 * (e + prevE) * dv; prevE = e;
+    }
+    uu[i] = u; prevS = sig;
+  }
+  const at = x => { const j = Math.min(NV - 1, Math.round((x - EPS) / (1 - EPS) * (NV - 1))); return uu[j]; };
+  const seg = []; let last = 0;
+  for (const t of TAPS) { const a = at(t); seg.push(2 * (a - last)); last = a; }
+  return {word, lap: 2 * u, seg};
+}
+const mesh = (a, b) => a.seg.reduce((p, x, r) => p * 4 * x * b.seg[r] / (x + b.seg[r]) ** 2, 1);
+
+// stored rings: 8 distinct words
+const stored = [];
+const seen = new Set();
+while (stored.length < 8) {
+  const w = Array.from({length:NB}, () => R() < 0.5 ? 1 : 0);
+  const key = w.join("");
+  if (seen.has(key)) continue;
+  seen.add(key);
+  stored.push(ringFrom(w, 0, null));
+}
+stored.forEach(s => { s.phase = R() * 2 * Math.PI; s.align = 0; });
+
+let qword = stored[3].word.slice(), query = null, qphase = 0, jitterRnd = rngf(99);
+function rebuild() {
+  const jit = +$("jit").value; $("jito").value = jit.toFixed(2);
+  query = ringFrom(qword, jit, jitterRnd);
+  stored.forEach(s => { s.mesh = mesh(query, s); s.K = s.mesh ** NPASS; s.align = 0; });
+  drawBits();
+}
+function drawBits() {
+  const box = $("qbits"); box.innerHTML = "";
+  qword.forEach((b, k) => {
+    const bt = document.createElement("button");
+    bt.textContent = b; bt.className = b ? "on" : "";
+    bt.title = `bit ${k}`;
+    bt.onclick = () => { qword[k] ^= 1; rebuild(); };
+    box.appendChild(bt);
+  });
+}
+$("rand").onclick = () => { qword = qword.map(() => R() < 0.5 ? 1 : 0); rebuild(); };
+let copyIdx = 0;
+$("copy").onclick = () => { qword = stored[copyIdx].word.slice(); copyIdx = (copyIdx + 1) % stored.length; rebuild(); };
+$("flip").onclick = () => { qword[Math.floor(R() * NB)] ^= 1; rebuild(); };
+$("jit").oninput = rebuild;
+$("cpl").oninput = () => { $("cplo").value = (+$("cpl").value).toFixed(2); };
+$("cplo").value = "1.00";
+
+function drawRing(ctx, x, y, r, ring, phase, col, glow) {
+  ctx.save();
+  ctx.translate(x, y);
+  if (glow) { ctx.shadowColor = col; ctx.shadowBlur = 18 * glow; }
+  ctx.strokeStyle = col; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, 2 * Math.PI); ctx.stroke();
+  ctx.shadowBlur = 0;
+  // texture bumps: one arc per bit, at its place along the lap
+  for (let k = 0; k < NB; k++) {
+    const a0 = phase + 2 * Math.PI * k / NB;
+    ctx.strokeStyle = ring.word[k] ? "#e3b341" : "#2a313c";
+    ctx.lineWidth = ring.word[k] ? 7 : 3;
+    ctx.beginPath(); ctx.arc(0, 0, r, a0 + 0.12, a0 + 2 * Math.PI / NB - 0.12); ctx.stroke();
+  }
+  // phase hand
+  ctx.strokeStyle = "#e6e8eb"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(r * 0.8 * Math.cos(phase), r * 0.8 * Math.sin(phase)); ctx.stroke();
+  ctx.restore();
+}
+
+let t = 0, last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000) * 3; last = now; t += dt;
+  const c = +$("cpl").value;
+  const omq = 2 * Math.PI / query.lap;
+  let drive = 0;
+  stored.forEach(s => {
+    s.phase += dt * 2 * Math.PI / s.lap;
+    drive += s.K * Math.sin(s.phase - qphase);
+  });
+  qphase += dt * (omq + c * drive);
+  stored.forEach(s => { s.align = 0.995 * s.align + 0.005 * Math.cos(qphase - s.phase); });
+
+  const cv = $("yard"), ctx = cv.getContext("2d"), Wd = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, Wd, H);
+  const cx = Wd / 2, cy = H / 2, RR = 245, r = 46;
+  const best = stored.reduce((bi, s, i) => s.align > stored[bi].align ? i : bi, 0);
+  stored.forEach((s, i) => {
+    const a = -Math.PI / 2 + 2 * Math.PI * i / stored.length;
+    s.x = cx + RR * Math.cos(a); s.y = cy + RR * Math.sin(a) * 0.82;
+    ctx.strokeStyle = `rgba(126,231,135,${Math.min(1, s.K) * 0.9 + 0.04})`;
+    ctx.lineWidth = 1 + 7 * Math.min(1, s.K);
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(s.x, s.y); ctx.stroke();
+  });
+  stored.forEach((s, i) => {
+    const col = i === best && s.align > 0.5 ? "#7ee787" : "#58a6ff";
+    drawRing(ctx, s.x, s.y, r, s, s.phase, col, i === best && s.align > 0.5 ? 1 : 0);
+    ctx.fillStyle = "#8b949e"; ctx.font = "12px ui-monospace, monospace";
+    ctx.fillText(`#${i} ${s.word.join("")}`, s.x - 42, s.y + r + 18);
+  });
+  drawRing(ctx, cx, cy, 64, query, qphase, "#e3b341", 0.6);
+  ctx.fillStyle = "#e6e8eb"; ctx.font = "13px system-ui";
+  ctx.fillText("query", cx - 18, cy + 86);
+
+  const tb = $("tab").querySelector("tbody");
+  tb.innerHTML = stored.map((s, i) =>
+    `<tr class="${i === best && s.align > 0.5 ? "best" : ""}"><td>#${i}</td><td>${s.word.join("")}</td>` +
+    `<td>${s.lap.toFixed(2)}</td><td>${s.mesh.toFixed(3)}</td><td>${s.align.toFixed(2)}</td></tr>`).join("") +
+    `<tr><td>query</td><td>${qword.join("")}</td><td>${query.lap.toFixed(2)}</td><td></td><td></td></tr>`;
+  requestAnimationFrame(frame);
+}
+rebuild();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
